@@ -1,0 +1,66 @@
+name: Build VoiceInk from source
+
+# 用法：放到你 fork 的 .github/workflows/build.yml，然后 Actions 页点 "Run workflow"
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-26          # 自带 Xcode 26.x + Swift 6.2 + cmake；若不可用改 macos-latest
+    timeout-minutes: 120
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 打印工具链版本
+        run: |
+          xcodebuild -version
+          swift --version
+          cmake --version | head -1
+
+      - name: 准备 whisper.xcframework
+        run: make whisper          # 克隆 whisper.cpp 并跑 build-xcframework.sh（macOS 切片为 arm64+x86_64）
+
+      - name: 编译 Release（Universal：arm64 + x86_64，ad-hoc 签名）
+        run: |
+          xcodebuild -project VoiceInk.xcodeproj -scheme VoiceInk -configuration Release \
+            -derivedDataPath .local-build \
+            -xcconfig LocalBuild.xcconfig \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM="" \
+            CODE_SIGN_ENTITLEMENTS="$PWD/VoiceInk/VoiceInk.local.entitlements" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) LOCAL_BUILD' \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            build
+
+      - name: 校验产物
+        run: |
+          APP=".local-build/Build/Products/Release/VoiceInk.app"
+          echo "--- 架构 ---"
+          lipo -info "$APP/Contents/MacOS/VoiceInk"
+          echo "--- 签名 ---"
+          codesign -dv "$APP" 2>&1 | head -6
+          echo "--- XPC 子服务 ---"
+          ls "$APP/Contents/XPCServices" 2>/dev/null || echo "(无)"
+          xattr -cr "$APP"
+
+      - name: 打包
+        run: |
+          mkdir -p out
+          ditto -c -k --sequesterRsrc --keepParent \
+            ".local-build/Build/Products/Release/VoiceInk.app" \
+            "out/VoiceInk-from-source.zip"
+          ls -lh out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoiceInk-from-source
+          path: out/VoiceInk-from-source.zip
+          retention-days: 14
