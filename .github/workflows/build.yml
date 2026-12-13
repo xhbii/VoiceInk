@@ -6,16 +6,24 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: macos-26          # 自带 Xcode 26.x + Swift 6.2 + cmake；若不可用改 macos-latest
-    timeout-minutes: 120
+    # macos-26 是 arm64 池（2026-12 起容量紧张，会卡 "not acquired by Runner"）。
+    # macos-26-intel 是标准免费 x64 runner：4 核 / 14GB，带同一套 Xcode 26.x。
+    # 产物通过 ARCHS 强制 Universal，所以 arm64 切片照样原生。
+    runs-on: macos-26-intel
+    timeout-minutes: 150
 
     steps:
       - uses: actions/checkout@v4
 
       - name: 打印工具链版本
         run: |
+          uname -m
           xcodebuild -version
           swift --version
           cmake --version | head -1
